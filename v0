@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>手速挑戰</title>
+    <style>
+        :root {
+            --bubble-effect: inset -5px -5px 15px rgba(255,255,255,0.3), 5px 10px 20px rgba(0,0,0,0.4);
+        }
+
+        body { 
+            font-family: 'Microsoft JhengHei', sans-serif; text-align: center; 
+            background: #0f172a; color: white; margin: 0; overflow: hidden; height: 100vh; 
+            display: flex; flex-direction: column; justify-content: center; align-items: center; user-select: none;
+        }
+
+        /* 冰凍特效層 */
+        #ice-overlay {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(186, 242, 255, 0.5); /* 亮藍色 */
+            backdrop-filter: blur(4px); /* 畫面模糊感 */
+            display: flex; justify-content: center; align-items: center;
+            font-size: 50px; font-weight: bold; color: #0369a1;
+            opacity: 0; pointer-events: none; z-index: 10000;
+            transition: opacity 0.3s;
+        }
+        #ice-overlay.active { opacity: 1; pointer-events: auto; }
+
+        /* 閃紅警告層 */
+        #flash-overlay {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(255, 0, 0, 0.4); pointer-events: none; opacity: 0; z-index: 9999;
+        }
+        .flash-animation { animation: flashEffect 0.2s ease-out; }
+        @keyframes flashEffect { 0% { opacity: 1; } 100% { opacity: 0; } }
+        
+        .info-panel { margin-bottom: 15px; z-index: 10; }
+        #score-board { font-size: 36px; font-weight: bold; color: #fff; text-shadow: 0 0 10px #38bdf8; }
+        #timer { font-size: 22px; color: #fbbf24; }
+        #combo-display { font-size: 26px; color: #4ade80; font-weight: bold; min-height: 35px; }
+
+        #game-area { 
+            width: 92vw; height: 60vh; background: rgba(30, 41, 59, 0.7); border: 3px solid #334155; 
+            position: relative; border-radius: 30px; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+            margin-bottom: 15px; overflow: hidden;
+        }
+
+        /* 泡泡與球體樣式 */
+        .target { width: 75px; height: 75px; border-radius: 50%; position: absolute; cursor: pointer; display: flex; justify-content: center; align-items: center; font-size: 35px; transition: transform 0.1s, opacity 0.2s; z-index: 5; }
+        .target-normal { background: #ef4444; box-shadow: 0 5px 15px rgba(239, 68, 68, 0.4); border: none; }
+        .target-item { border: 2px solid rgba(255,255,255,0.4); box-shadow: var(--bubble-effect); }
+        .target-item::after { content: ''; position: absolute; top: 10px; left: 15px; width: 15px; height: 8px; background: rgba(255,255,255,0.5); border-radius: 50%; transform: rotate(-30deg); }
+        
+        .target-gold { background: rgba(245, 158, 11, 0.7); }
+        .target-time { background: rgba(14, 165, 233, 0.7); }
+        .target-bomb { background: rgba(0, 0, 0, 0.8); }
+        .target-poison { background: rgba(34, 197, 94, 0.7); }
+        .target-ice { background: rgba(255, 255, 255, 0.8); box-shadow: 0 0 20px #fff; }
+
+        .target:active { transform: scale(0.8); }
+
+        .float-text { position: absolute; font-weight: 900; pointer-events: none; animation: floatUp 0.8s ease-out forwards; z-index: 10; font-size: 28px; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }
+        @keyframes floatUp { 0% { transform: translateY(0) scale(0.8); opacity: 1; } 100% { transform: translateY(-80px) scale(1.2); opacity: 0; } }
+
+        .btn { padding: 14px 40px; font-size: 22px; border: none; border-radius: 15px; color: white; cursor: pointer; transition: 0.2s; font-weight: bold; margin-top: 10px; }
+        #start-btn { background: #38bdf8; box-shadow: 0 4px 0 #0284c7; }
+        #stop-btn { background: #64748b; display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="ice-overlay">❄️ 凍結中...</div>
+    <div id="flash-overlay"></div>
+
+    <div class="info-panel">
+        <div id="score-board">得分: <span id="score">0</span></div>
+        <div id="combo-display"></div>
+        <div id="timer">⏳ 剩餘時間: <span id="time">30</span>s</div>
+    </div>
+    
+    <div id="game-area">
+        <div id="target" class="target"></div>
+        <button id="start-btn" class="btn" onclick="startGame()">開始遊戲</button>
+    </div>
+
+    <button id="stop-btn" class="btn" onclick="stopGameManually()">結束</button>
+
+    <script>
+        let score = 0, timeLeft = 30, gameActive = false, isFrozen = false, timerInterval, itemTimeout, lastClickTime = 0, comboCount = 0;
+        const scoreDisplay = document.getElementById('score'), timeDisplay = document.getElementById('time'), comboDisplay = document.getElementById('combo-display'), target = document.getElementById('target'), startBtn = document.getElementById('start-btn'), stopBtn = document.getElementById('stop-btn'), gameArea = document.getElementById('game-area'), flashOverlay = document.getElementById('flash-overlay'), iceOverlay = document.getElementById('ice-overlay');
+
+        const ITEM_TYPES = {
+            NORMAL: { score: 1, time: 0, duration: 1800, class: 'target-normal', isBubble: false, icon: '' },
+            GOLD: { score: 10, time: 0, duration: 1000, class: 'target-gold', isBubble: true, icon: '💰' },
+            TIME: { score: 1, time: 4, duration: 1500, class: 'target-time', isBubble: true, icon: '⌛' },
+            BOMB: { score: -15, time: 0, duration: 2000, class: 'target-bomb', isBubble: true, icon: '💣' },
+            POISON: { score: -5, time: 0, duration: 2000, class: 'target-poison', isBubble: true, icon: '💀' },
+            ICE: { score: 0, time: 0, duration: 1800, class: 'target-ice', isBubble: true, icon: '❄️' }
+        };
+        let currentItem = ITEM_TYPES.NORMAL;
+
+        target.onmousedown = function() {
+            if (!gameActive || isFrozen) return;
+            const currentTime = Date.now();
+            let pts = currentItem.score, t = currentItem.time;
+
+            if (currentItem === ITEM_TYPES.ICE) {
+                applyIceEffect();
+                return; // 冰凍球不進入普通加分邏輯
+            }
+
+            if (pts < 0 || t < 0) {
+                triggerFlash();
+                comboCount = 1; comboDisplay.innerText = '';
+            } else {
+                if (currentTime - lastClickTime < 1200) {
+                    comboCount++;
+                    if (comboCount > 1) { pts *= comboCount; comboDisplay.innerText = `🔥 COMBO X${comboCount}`; }
+                } else { comboCount = 1; comboDisplay.innerText = ''; }
+            }
+            lastClickTime = currentTime;
+
+            score = Math.max(0, score + pts);
+            timeLeft += t;
+            scoreDisplay.innerText = score;
+            timeDisplay.innerText = timeLeft;
+
+            const x = target.offsetLeft + 20, y = target.offsetTop;
+            if (pts !== 0) createFloatText(x, y, (pts > 0 ? '+' : '') + pts, pts > 0 ? '#4ade80' : '#ff4d4d');
+            if (t !== 0) setTimeout(() => createFloatText(x + 40, y - 20, (t > 0 ? '+' : '') + t + 's', t > 0 ? '#38bdf8' : '#fb923c'), 100);
+
+            clearTimeout(itemTimeout);
+            moveTarget();
+        };
+
+        function applyIceEffect() {
+            isFrozen = true;
+            iceOverlay.classList.add('active');
+            clearTimeout(itemTimeout); // 停止球體切換
+            
+            // 2 秒後解凍
+            setTimeout(() => {
+                isFrozen = false;
+                iceOverlay.classList.remove('active');
+                if (gameActive) moveTarget(); // 解凍後球體繼續移動
+            }, 2000);
+        }
+
+        function triggerFlash() {
+            flashOverlay.classList.remove('flash-animation');
+            void flashOverlay.offsetWidth;
+            flashOverlay.classList.add('flash-animation');
+        }
+
+        function moveTarget() {
+            if (!gameActive || isFrozen) return;
+            const rand = Math.random();
+            if (rand < 0.6) currentItem = ITEM_TYPES.NORMAL;
+            else if (rand < 0.72) currentItem = ITEM_TYPES.GOLD;
+            else if (rand < 0.82) currentItem = ITEM_TYPES.TIME;
+            else if (rand < 0.88) currentItem = ITEM_TYPES.POISON;
+            else if (rand < 0.94) currentItem = ITEM_TYPES.ICE;
+            else currentItem = ITEM_TYPES.BOMB;
+
+            target.className = `target ${currentItem.class} ${currentItem.isBubble ? 'target-item' : ''}`;
+            target.innerText = currentItem.icon;
+            
+            const maxX = gameArea.clientWidth - 85, maxY = gameArea.clientHeight - 85;
+            target.style.left = Math.random() * maxX + 'px';
+            target.style.top = Math.random() * maxY + 'px';
+            target.style.display = 'flex';
+            target.style.opacity = '1';
+
+            itemTimeout = setTimeout(() => {
+                if (!isFrozen) {
+                    target.style.opacity = '0';
+                    setTimeout(moveTarget, 150);
+                }
+            }, currentItem.duration);
+        }
+
+        function createFloatText(x, y, txt, clr) {
+            const el = document.createElement('div');
+            el.className = 'float-text'; el.innerText = txt; el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.color = clr;
+            gameArea.appendChild(el); setTimeout(() => el.remove(), 800);
+        }
+
+        function startGame() {
+            score = 0; timeLeft = 30; gameActive = true; isFrozen = false; comboCount = 0;
+            scoreDisplay.innerText = score; timeDisplay.innerText = timeLeft;
+            startBtn.style.display = 'none'; stopBtn.style.display = 'inline-block';
+            iceOverlay.classList.remove('active');
+            moveTarget();
+            
+            timerInterval = setInterval(() => {
+                if (!isFrozen) { // 冰凍時倒數計時也會停住
+                    timeLeft--; 
+                    timeDisplay.innerText = timeLeft;
+                    if (timeLeft <= 0) endGame('時間到！');
+                }
+            }, 1000);
+        }
+
+        function endGame(msg) {
+            clearInterval(timerInterval); clearTimeout(itemTimeout);
+            gameActive = false; isFrozen = false;
+            target.style.display = 'none';
+            iceOverlay.classList.remove('active');
+            startBtn.style.display = 'inline-block'; stopBtn.style.display = 'none';
+            alert(`${msg}\n最終得分：${score}`);
+        }
+
+        function stopGameManually() { if(confirm('要結束嗎？')) endGame('手動結束'); }
+    </script>
+</body>
+</html>
